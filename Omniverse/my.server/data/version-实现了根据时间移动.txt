@@ -1,0 +1,1312 @@
+
+###实现了接收信息
+# import threading
+# import asyncio
+# from aiohttp import web
+# import omni.ext
+# import omni.ui as ui
+# import carb
+# import sys
+# import omni
+# from pxr import Gf, UsdGeom  
+# import random
+# import queue  # 引入 queue 模块
+
+
+# # Set the default encoding to UTF-8
+# if sys.platform.startswith('win'):
+#     import locale
+#     locale.setlocale(locale.LC_ALL, 'en_US.UTF-8')
+
+
+# class ServerExtension(omni.ext.IExt):
+
+#     def load_model(self, initial_position=(0, 0, 0)):
+#         # 定义一个新的 Prim，用于加载模型
+#         prim_path = "/World/wsuv"
+#         model_file_path = "D:/Work/Omniverse/projects/models/white_suv.usdz"
+#         stage = omni.usd.get_context().get_stage()
+#         prim = stage.DefinePrim(prim_path, "Xform")
+#         # 添加对模型文件的引用
+#         prim.GetReferences().AddReference(model_file_path)
+        
+#         # 设置模型的初始位置
+#         xformable = UsdGeom.Xformable(prim)
+#         translate = Gf.Vec3d(initial_position[0], initial_position[1], initial_position[2])
+#         xformable.AddTranslateOp().Set(translate)
+        
+#         self.prim_path = prim_path
+#         print(f"Model loaded at {prim_path} with initial position {initial_position}")
+
+#     def on_startup(self, ext_id):
+#         self._ext_id = ext_id
+
+#         # 初始化变量以存储 runner 和 site
+#         self.runner = None
+#         self.site = None
+
+#         # 创建一个线程安全的队列
+#         self.update_queue = queue.Queue()
+
+#         self.load_model(initial_position=(0, 0, 0))
+
+#         # 创建并启动服务器线程
+#         self.server_thread = threading.Thread(target=self.start_server, daemon=True)
+#         self.server_thread.start()
+
+#         # 创建一个简单的 UI 显示服务器状态
+#         self._window = ui.Window("Server Extension", width=300, height=200)
+#         with self._window.frame:
+#             ui.Label("The server is running, waiting for data reception...")
+
+#     def on_shutdown(self):
+#         # 关闭 UI 窗口
+#         if self._window:
+#             self._window.destroy()
+#             self._window = None
+
+#         # 停止服务器并等待线程结束
+#         self.stop_server()
+#         self.server_thread.join()
+#         # 删除加载的模型
+#         if hasattr(self, 'prim_path'):
+#             stage = omni.usd.get_context().get_stage()
+#             prim = stage.GetPrimAtPath(self.prim_path)
+#             if prim:
+#                 stage.RemovePrim(self.prim_path)
+#                 message = f"Model at {self.prim_path} has been removed."
+#                 carb.log_info(message)
+
+#     def start_server(self):
+#         # 为线程创建一个新的事件循环
+#         self.loop = asyncio.new_event_loop()
+#         asyncio.set_event_loop(self.loop)
+#         try:
+#             self.loop.run_until_complete(self.init_server())
+#         except Exception as e:
+#             carb.log_error(f"Server thread exception: {e}")
+#         finally:
+#             # 在关闭前清理服务器资源
+#             if not self.loop.is_closed():
+#                 try:
+#                     self.loop.run_until_complete(self.cleanup_server())
+#                 except Exception as e:
+#                     carb.log_error(f"Error during cleanup: {e}")
+#                 self.loop.close()
+
+#     async def init_server(self):
+#         app = web.Application(client_max_size=1024**3)  # 设置最大请求大小为1GB
+#         app.add_routes([web.post('/endpoint', self.handle_request)])
+
+#         self.runner = web.AppRunner(app)
+#         await self.runner.setup()
+#         self.site = web.TCPSite(self.runner, '0.0.0.0', 40008)  # 使用端口40008
+#         await self.site.start()
+
+#         try:
+#             while True:
+#                 carb.log_info("Server is running...")
+#                 await asyncio.sleep(3600)  # 保持服务器运行
+#         except asyncio.CancelledError:
+#             carb.log_info("Server event loop has been canceled")
+#             pass
+
+#     async def cleanup_server(self):
+#         if self.runner:
+#             try:
+#                 await self.runner.cleanup()
+#                 carb.log_info("Server has been cleaned up.")
+#             except Exception as e:
+#                 carb.log_error(f"Error during runner cleanup: {e}")
+#             finally:
+#                 self.runner = None
+#                 self.site = None
+
+#     async def handle_request(self, request):
+#         try:
+#             data = await request.json()  # 假设这行代码成功将JSON负载转换为Python列表字典
+#             carb.log_info(f"Data received: {data}")
+            
+#             for item in data:
+#                 class_name = item['class_name']
+#                 bbox = item['bbox']
+
+#                 print(f"Class Name: {class_name}, Bounding Box: {bbox}")
+            
+#             if data:
+#                 first_detection = data[0]
+#                 bbox = first_detection.get('bbox', [])
+
+#                 x_center = (bbox[0] + bbox[2]) / 2
+#                 y_center = (bbox[1] + bbox[3]) / 2
+#                 z = 0
+                
+#                 new_position = self.bbox_to_position(x_center, y_center, z)
+                
+#                 # 将新的位置信息添加到队列中
+#                 self.update_queue.put(new_position)
+#                 carb.log_info(f"New position {new_position} added to the update queue.")
+            
+#             return web.Response(text="Data has been received and processed")
+#         except Exception as e:
+#             carb.log_error(f"Exception occurred while handling request: {e}")
+#             return web.Response(status=400, text="Invalid request format")
+
+#     def stop_server(self):
+#         # 停止服务器的事件循环并清理资源
+#         if hasattr(self, 'loop') and self.loop.is_running():
+#             # 调度清理协程
+#             asyncio.run_coroutine_threadsafe(self.cleanup_server(), self.loop)
+#             # 停止事件循环
+#             self.loop.call_soon_threadsafe(self.loop.stop())
+
+#     def bbox_to_position(self, x, y, z):
+#         # 这里使用随机值代替实际的映射逻辑
+#         mapped_x = random.uniform(0, 10)
+#         mapped_y = random.uniform(0, 10)
+#         mapped_z = 0
+
+#         return (mapped_x, mapped_y, mapped_z)
+
+#     def update_object_position_in_scene(self, position):
+#         """
+#         直接将场景中的物体瞬移到指定位置
+#         """
+#         try:
+#             # 确保 prim_path 已被正确设置
+#             if not hasattr(self, 'prim_path') or not self.prim_path:
+#                 carb.log_error("prim_path is not set.")
+#                 return
+
+#             prim_path = self.prim_path
+#             stage = omni.usd.get_context().get_stage()
+            
+#             if not stage:
+#                 carb.log_error("Stage context is not available.")
+#                 return
+
+#             prim = stage.GetPrimAtPath(prim_path)
+
+#             if not prim:
+#                 carb.log_error(f"Prim at path {prim_path} not found.")
+#                 return
+
+#             # 获取 Xformable 对象并设置位置
+#             xformable = UsdGeom.Xformable(prim)
+#             translate_op = None
+
+#             # 查找或添加 xformOp:translate 操作
+#             for op in xformable.GetOrderedXformOps():
+#                 if op.GetOpName() == "xformOp:translate":
+#                     translate_op = op
+#                     break
+
+#             if not translate_op:
+#                 translate_op = xformable.AddTranslateOp()
+
+#             # 设置 translate_op 的位置为 GfVec3d
+#             translate_op.Set(Gf.Vec3d(position[0], position[1], position[2]))
+
+#             carb.log_info(f"Object at {prim_path} teleported to position: {position}")
+#         except Exception as e:
+#             carb.log_error(f"Error updating object position: {e}")
+
+ 
+# import threading
+# import asyncio
+# from aiohttp import web
+# import omni.ext
+# import omni.ui as ui
+# import carb
+# import sys
+# import omni
+# from pxr import Gf, UsdGeom  
+# import random
+# import queue  
+
+
+
+
+# if sys.platform.startswith('win'):
+#     import locale
+#     locale.setlocale(locale.LC_ALL, 'en_US.UTF-8')
+
+
+# class ServerExtension(omni.ext.IExt):
+
+#     def load_model(self, initial_position=(0, 0, 0)):
+#         # 定义一个新的 Prim，用于加载模型
+#         prim_path = "/World/wsuv"
+#         model_file_path = "D:/Work/Omniverse/projects/models/pokemon1.usdz"
+#         stage = omni.usd.get_context().get_stage()
+#         prim = stage.DefinePrim(prim_path, "Xform")
+#         # 添加对模型文件的引用
+#         prim.GetReferences().AddReference(model_file_path)
+        
+#         # 设置模型的初始位置
+#         xformable = UsdGeom.Xformable(prim)
+#         translate = Gf.Vec3d(initial_position[0], initial_position[1], initial_position[2])
+#         xformable.AddTranslateOp().Set(translate)
+        
+#         self.prim_path = prim_path
+#         self.current_position = initial_position
+#         print(f"Model loaded at {prim_path} with initial position {initial_position}")
+    
+#     def on_startup(self, ext_id):
+#         self._ext_id = ext_id
+
+#         # 初始化变量以存储 runner 和 site
+#         self.runner = None
+#         self.site = None
+
+#         # 创建一个线程安全的队列
+#         self.update_queue = queue.Queue()
+
+#         self.load_model(initial_position=(0, 0, 0))
+
+#         # 创建并启动服务器线程
+#         self.server_thread = threading.Thread(target=self.start_server, daemon=True)
+#         self.server_thread.start()
+
+#         # 创建一个简单的 UI 显示服务器状态
+#         # self._window = ui.Window("Server Extension", width=300, height=200)
+#         # with self._window.frame:
+#         #     ui.Label("The server is running, waiting for data reception...")
+        
+#         #############
+#         self.move_thread = threading.Thread(target=self.start_moving, daemon=True)
+#         self.move_thread.start()
+
+
+
+#     def on_shutdown(self):
+#         # 关闭 UI 窗口
+#         # if self._window:
+#         #     self._window.destroy()
+#         #     self._window = None
+
+#         # 停止服务器并等待线程结束
+#         self.stop_server()
+#         self.server_thread.join()
+#         # 删除加载的模型
+#         if hasattr(self, 'prim_path'):
+#             stage = omni.usd.get_context().get_stage()
+#             prim = stage.GetPrimAtPath(self.prim_path)
+#             if prim:
+#                 stage.RemovePrim(self.prim_path)
+#                 message = f"Model at {self.prim_path} has been removed."
+#                 carb.log_info(message)
+#         #############
+  
+
+
+#     def start_server(self):
+#         # 为线程创建一个新的事件循环
+#         self.loop = asyncio.new_event_loop()
+#         asyncio.set_event_loop(self.loop)
+#         try:
+#             self.loop.run_until_complete(self.init_server())
+#         except Exception as e:
+#             carb.log_error(f"Server thread exception: {e}")
+#         finally:
+#             # 在关闭前清理服务器资源
+#             if not self.loop.is_closed():
+#                 try:
+#                     self.loop.run_until_complete(self.cleanup_server())
+#                 except Exception as e:
+#                     carb.log_error(f"Error during cleanup: {e}")
+#                 self.loop.close()
+
+#     async def init_server(self):
+#         app = web.Application(client_max_size=1024**3)  # 设置最大请求大小为1GB
+#         app.add_routes([web.post('/endpoint', self.handle_request)])
+
+#         self.runner = web.AppRunner(app)
+#         await self.runner.setup()
+#         self.site = web.TCPSite(self.runner, '0.0.0.0', 40000)  # 使用端口40008
+#         await self.site.start()
+
+#         try:
+#             while True:
+#                 carb.log_info("Server is running...")
+#                 await asyncio.sleep(3600)  # 保持服务器运行
+#         except asyncio.CancelledError:
+#             carb.log_info("Server event loop has been canceled")
+#             pass
+
+#     async def cleanup_server(self):
+#         if self.runner:
+#             try:
+#                 await self.runner.cleanup()
+#                 carb.log_info("Server has been cleaned up.")
+#             except Exception as e:
+#                 carb.log_error(f"Error during runner cleanup: {e}")
+#             finally:
+#                 self.runner = None
+#                 self.site = None
+
+#     async def handle_request(self, request):
+#         try:
+#             data = await request.json()  # 假设这行代码成功将JSON负载转换为Python列表字典
+#             carb.log_info(f"Data received: {data}")
+            
+#             for item in data:
+#                 class_name = item['class_name']
+#                 bbox = item['bbox']
+
+#                 #print(f"Class Name: {class_name}, Bounding Box: {bbox}")
+            
+#             if data:
+                
+#                 first_detection = data[0]
+#                 bbox = first_detection.get('bbox', [])
+#                 print(bbox)
+#                 self.move_model_forward(0.1)
+#                 # x_center = (bbox[0] + bbox[2]) / 2
+#                 # y_center = (bbox[1] + bbox[3]) / 2
+#                 # z = 0
+                
+#                 # new_position = self.bbox_to_position(x_center, y_center, z) 
+#                 # self.update_queue.put(new_position)
+                
+                
+#             return web.Response(text="Data has been received and processed")
+#         except Exception as e:
+#             carb.log_error(f"Exception occurred while handling request: {e}")
+#             return web.Response(status=400, text="Invalid request format")
+
+#     def stop_server(self):
+#         # 停止服务器的事件循环并清理资源
+#         if hasattr(self, 'loop') and self.loop.is_running():
+#             # 调度清理协程
+#             asyncio.run_coroutine_threadsafe(self.cleanup_server(), self.loop)
+#             # 停止事件循环
+#             self.loop.call_soon_threadsafe(self.loop.stop())
+
+
+#     def start_moving(self):
+#         while True:
+#             self.move_model_forward(0.1)
+#             threading.Event().wait(2)  # 每2秒调用一次移动函数
+
+
+#     def move_model_forward(self, distance):
+#         # 更新当前位置
+#         self.current_position = (
+#             self.current_position[0],
+#             self.current_position[1] + distance,
+#             self.current_position[2]
+#         )
+        
+#         asyncio.ensure_future(self.update_object_position_in_scene(self.current_position))
+    
+ 
+    
+#     def bbox_to_position(self, x, y, z):
+#         # 这里使用随机值代替实际的映射逻辑
+#         mapped_x = random.uniform(0, 10)
+#         mapped_y = random.uniform(0, 10)
+#         mapped_z = 0
+
+#         return (mapped_x, mapped_y, mapped_z)
+
+
+
+#     async def update_object_position_in_scene(self, position):
+#         # try:
+#         #     if not hasattr(self, 'prim_path') or not self.prim_path:
+#         #         carb.log_error("prim_path is not set.")
+#         #         return
+
+#         #     prim_path = self.prim_path
+#         #     stage = omni.usd.get_context().get_stage()
+#         #     prim = stage.GetPrimAtPath(prim_path)
+
+#         #     if not prim or not prim.IsA(UsdGeom.Xformable):
+#         #         carb.log_error(f"The prim at {prim_path} is not xformable.")
+#         #         return
+
+
+#         #     ################
+            
+#         #     current_pos = Gf.Vec3f(position)
+#         #     translate_attr = prim.GetAttribute("xformOp:translate")
+#         #     if translate_attr:
+#         #         translate_attr.Set(current_pos)
+#         #     else:
+#         #         carb.log_error("Translate attribute not found.")
+            
+
+#         # except Exception as e:
+#         #     carb.log_error(f"Error updating object position: {e}")
+#         print(position)
+
+####实现了移动
+import threading
+import asyncio
+from aiohttp import web
+import omni.ext
+import omni.ui as ui
+import carb
+import sys
+import omni
+from pxr import Gf, UsdGeom  
+import random
+import queue  
+
+
+
+
+if sys.platform.startswith('win'):
+    import locale
+    locale.setlocale(locale.LC_ALL, 'en_US.UTF-8')
+
+
+class ServerExtension(omni.ext.IExt):
+
+
+    def load_model(self, initial_position=(0, 0, 0)):
+        # 定义一个新的 Prim，用于加载模型
+        prim_path = "/World/wsuv"
+        model_file_path = "D:/Work/Omniverse/projects/models/pokemon1.usdz"
+        stage = omni.usd.get_context().get_stage()
+        prim = stage.DefinePrim(prim_path, "Xform")
+        # 添加对模型文件的引用
+        prim.GetReferences().AddReference(model_file_path)
+        
+        # 设置模型的初始位置
+        xformable = UsdGeom.Xformable(prim)
+        translate = Gf.Vec3d(initial_position[0], initial_position[1], initial_position[2])
+        xformable.AddTranslateOp().Set(translate)
+        
+        self.prim_path = prim_path
+        # self.current_position = initial_position
+        self.current_position = Gf.Vec3f(initial_position[0], initial_position[1], initial_position[2])
+        print(f"Model loaded at {prim_path} with initial position {initial_position}")
+    
+    def on_startup(self, ext_id):
+        self._ext_id = ext_id
+
+        self.position_lock = threading.Lock()
+        self.main_loop = None
+        # 初始化变量以存储 runner 和 site
+        self.runner = None
+        self.site = None
+
+        # 创建一个线程安全的队列
+        self.update_queue = queue.Queue()
+
+        self.load_model(initial_position=(0, 0, 0))
+
+        # 创建并启动服务器线程
+        self.server_thread = threading.Thread(target=self.start_server, daemon=True)
+        self.server_thread.start()
+     
+        #############
+        self.move_thread_running = True
+        self.move_thread = threading.Thread(target=self.start_moving, daemon=True)
+        self.move_thread.start()
+        
+        self.main_loop = asyncio.get_event_loop()
+    
+
+
+
+    def on_shutdown(self):
+
+        # 停止服务器并等待线程结束
+        self.stop_server()
+        self.server_thread.join()
+
+        self.move_thread_running = False
+        self.move_thread.join()
+        # 删除加载的模型
+        if hasattr(self, 'prim_path'):
+            stage = omni.usd.get_context().get_stage()
+            prim = stage.GetPrimAtPath(self.prim_path)
+            if prim:
+                stage.RemovePrim(self.prim_path)
+                message = f"Model at {self.prim_path} has been removed."
+                carb.log_info(message)
+        #############
+  
+
+
+    def start_server(self):
+        # 为线程创建一个新的事件循环
+        self.loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self.loop)
+        try:
+            self.loop.run_until_complete(self.init_server())
+        except Exception as e:
+            carb.log_error(f"Server thread exception: {e}")
+        finally:
+            # 在关闭前清理服务器资源
+            if not self.loop.is_closed():
+                try:
+                    self.loop.run_until_complete(self.cleanup_server())
+                except Exception as e:
+                    carb.log_error(f"Error during cleanup: {e}")
+                self.loop.close()
+
+    async def init_server(self):
+        app = web.Application(client_max_size=1024**3)  # 设置最大请求大小为1GB
+        app.add_routes([web.post('/endpoint', self.handle_request)])
+
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        self.site = web.TCPSite(self.runner, '0.0.0.0', 40000)  # 使用端口40008
+        await self.site.start()
+
+        try:
+            while True:
+                carb.log_info("Server is running...")
+                await asyncio.sleep(3600)  # 保持服务器运行
+        except asyncio.CancelledError:
+            carb.log_info("Server event loop has been canceled")
+            pass
+
+    async def cleanup_server(self):
+        if self.runner:
+            try:
+                await self.runner.cleanup()
+                carb.log_info("Server has been cleaned up.")
+            except Exception as e:
+                carb.log_error(f"Error during runner cleanup: {e}")
+            finally:
+                self.runner = None
+                self.site = None
+
+    async def handle_request(self, request):
+        try:
+            data = await request.json()  # 假设这行代码成功将JSON负载转换为Python列表字典
+            carb.log_info(f"Data received: {data}")
+            
+            for item in data:
+                class_name = item['class_name']
+                bbox = item['bbox']
+
+                #print(f"Class Name: {class_name}, Bounding Box: {bbox}")
+            
+            if data:
+                
+                first_detection = data[0]
+                bbox = first_detection.get('bbox', [])
+                print(bbox)
+                self.move_model_forward(0.1)
+                # x_center = (bbox[0] + bbox[2]) / 2
+                # y_center = (bbox[1] + bbox[3]) / 2
+                # z = 0
+                
+                # new_position = self.bbox_to_position(x_center, y_center, z) 
+                # self.update_queue.put(new_position)
+                
+                
+            return web.Response(text="Data has been received and processed")
+        except Exception as e:
+            carb.log_error(f"Exception occurred while handling request: {e}")
+            return web.Response(status=400, text="Invalid request format")
+
+    def stop_server(self):
+        # 停止服务器的事件循环并清理资源
+        if hasattr(self, 'loop') and self.loop.is_running():
+            # 调度清理协程
+            asyncio.run_coroutine_threadsafe(self.cleanup_server(), self.loop)
+            # 停止事件循环
+            self.loop.call_soon_threadsafe(self.loop.stop())
+
+
+    def start_moving(self):
+        while self.move_thread_running:
+            self.move_model_forward(0.1)
+            threading.Event().wait(0.5)
+
+ 
+    def move_model_forward(self, distance):
+        # 使用锁确保线程安全
+        with self.position_lock:
+            # 更新当前位置
+            self.current_position += Gf.Vec3f(0, distance, 0)
+
+        # 将更新任务添加到主线程任务队列中
+        
+        if self.main_loop:
+            asyncio.run_coroutine_threadsafe(self.update_object_position_in_scene(self.current_position), self.main_loop)
+
+
+
+    def bbox_to_position(self, x, y, z):
+        # 这里使用随机值代替实际的映射逻辑
+        mapped_x = random.uniform(0, 10)
+        mapped_y = random.uniform(0, 10)
+        mapped_z = 0
+
+        return (mapped_x, mapped_y, mapped_z)
+
+
+
+    async def update_object_position_in_scene(self, position):
+        try:
+            if not hasattr(self, 'prim_path') or not self.prim_path:
+                carb.log_error("prim_path is not set.")
+                return
+
+            prim_path = self.prim_path
+            stage = omni.usd.get_context().get_stage()
+            prim = stage.GetPrimAtPath(prim_path)
+
+            if not prim or not prim.IsA(UsdGeom.Xformable):
+                carb.log_error(f"The prim at {prim_path} is not xformable.")
+                return
+
+
+            ################
+            
+            current_pos = Gf.Vec3f(position)
+            translate_attr = prim.GetAttribute("xformOp:translate")
+            if translate_attr:
+                translate_attr.Set(current_pos)
+            else:
+                carb.log_error("Translate attribute not found.")
+            
+
+        except Exception as e:
+            carb.log_error(f"Error updating object position: {e}")
+        print(position)
+
+#每次收到消息移动
+
+import threading
+import asyncio
+from aiohttp import web
+import omni.ext
+import carb
+import sys
+import omni
+from pxr import Gf, UsdGeom  
+import random
+import queue  
+
+if sys.platform.startswith('win'):
+    import locale
+    locale.setlocale(locale.LC_ALL, 'en_US.UTF-8')
+
+class ServerExtension(omni.ext.IExt):
+
+    def load_model(self, initial_position=(0, 0, 0)):
+        # 定义一个新的 Prim，用于加载模型
+        prim_path = "/World/wsuv"
+        model_file_path = "D:/Work/Omniverse/projects/models/pokemon1.usdz"
+        stage = omni.usd.get_context().get_stage()
+        prim = stage.DefinePrim(prim_path, "Xform")
+        # 添加对模型文件的引用
+        prim.GetReferences().AddReference(model_file_path)
+        
+        # 设置模型的初始位置
+        xformable = UsdGeom.Xformable(prim)
+        translate = Gf.Vec3d(initial_position[0], initial_position[1], initial_position[2])
+        xformable.AddTranslateOp().Set(translate)
+        
+        self.prim_path = prim_path
+        self.current_position = Gf.Vec3f(initial_position[0], initial_position[1], initial_position[2])
+        print(f"Model loaded at {prim_path} with initial position {initial_position}")
+    
+    def on_startup(self, ext_id):
+        self._ext_id = ext_id
+
+        self.position_lock = threading.Lock()
+        self.main_loop = None
+        # 初始化变量以存储 runner 和 site
+        self.runner = None
+        self.site = None
+
+        # 加载模型
+        self.load_model(initial_position=(0, 0, 0))
+
+        # 创建并启动服务器线程
+        self.server_thread = threading.Thread(target=self.start_server, daemon=True)
+        self.server_thread.start()
+
+        # 获取主线程的事件循环
+        self.main_loop = asyncio.get_event_loop()
+
+    def on_shutdown(self):
+        # 停止服务器并等待线程结束
+        self.stop_server()
+        self.server_thread.join()
+
+        # 删除加载的模型
+        if hasattr(self, 'prim_path'):
+            stage = omni.usd.get_context().get_stage()
+            prim = stage.GetPrimAtPath(self.prim_path)
+            if prim:
+                stage.RemovePrim(self.prim_path)
+                message = f"Model at {self.prim_path} has been removed."
+                carb.log_info(message)
+
+    def start_server(self):
+        # 为线程创建一个新的事件循环
+        self.loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self.loop)
+        try:
+            self.loop.run_until_complete(self.init_server())
+        except Exception as e:
+            carb.log_error(f"Server thread exception: {e}")
+        finally:
+            # 在关闭前清理服务器资源
+            if not self.loop.is_closed():
+                try:
+                    self.loop.run_until_complete(self.cleanup_server())
+                except Exception as e:
+                    carb.log_error(f"Error during cleanup: {e}")
+                self.loop.close()
+
+    async def init_server(self):
+        app = web.Application(client_max_size=1024**3)  # 设置最大请求大小为1GB
+        app.add_routes([web.post('/endpoint', self.handle_request)])
+
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        self.site = web.TCPSite(self.runner, '0.0.0.0', 40000)  # 使用端口40000
+        await self.site.start()
+
+        try:
+            while True:
+                carb.log_info("Server is running...")
+                await asyncio.sleep(3600)  # 保持服务器运行
+        except asyncio.CancelledError:
+            carb.log_info("Server event loop has been canceled")
+            pass
+
+    async def cleanup_server(self):
+        if self.runner:
+            try:
+                await self.runner.cleanup()
+                carb.log_info("Server has been cleaned up.")
+            except Exception as e:
+                carb.log_error(f"Error during runner cleanup: {e}")
+            finally:
+                self.runner = None
+                self.site = None
+
+    async def handle_request(self, request):
+        try:
+            data = await request.json()  # 假设这行代码成功将JSON负载转换为Python列表字典
+            carb.log_info(f"Data received: {data}")
+            
+            # for item in data:
+            #     class_name = item['class_name']
+            #     bbox = item['bbox']
+
+            #     print(f"Class Name: {class_name}, Bounding Box: {bbox}")
+            
+            # if data:
+            #     first_detection = data[0]
+            #     bbox = first_detection.get('bbox', [])
+
+            #     x_center = (bbox[0] + bbox[2]) / 2
+            #     y_center = (bbox[1] + bbox[3]) / 2
+            #     z = 0
+                
+            #     new_position = self.bbox_to_position(x_center, y_center, z)
+                
+            #     # 将新的位置信息添加到队列中
+            #     self.update_queue.put(new_position)
+            #     carb.log_info(f"New position {new_position} added to the update queue.")
+            
+            if data:
+                # 每次收到请求时，移动模型
+                self.move_model_forward(0.1)
+                
+            return web.Response(text="Data has been received and processed")
+        except Exception as e:
+            carb.log_error(f"Exception occurred while handling request: {e}")
+            return web.Response(status=400, text="Invalid request format")
+
+    def stop_server(self):
+        # 停止服务器的事件循环并清理资源
+        if hasattr(self, 'loop') and self.loop.is_running():
+            # 调度清理协程
+            asyncio.run_coroutine_threadsafe(self.cleanup_server(), self.loop)
+            # 停止事件循环
+            self.loop.call_soon_threadsafe(self.loop.stop())
+
+    def move_model_forward(self, distance):
+        # 使用锁确保线程安全
+        with self.position_lock:
+            # 更新当前位置
+            self.current_position += Gf.Vec3f(0, distance, 0)
+
+        # 将更新任务添加到主线程任务队列中
+        if self.main_loop:
+            asyncio.run_coroutine_threadsafe(self.update_object_position_in_scene(self.current_position), self.main_loop)
+
+    async def update_object_position_in_scene(self, position):
+        try:
+            if not hasattr(self, 'prim_path') or not self.prim_path:
+                carb.log_error("prim_path is not set.")
+                return
+
+            prim_path = self.prim_path
+            stage = omni.usd.get_context().get_stage()
+            prim = stage.GetPrimAtPath(prim_path)
+
+            if not prim or not prim.IsA(UsdGeom.Xformable):
+                carb.log_error(f"The prim at {prim_path} is not xformable.")
+                return
+
+            # 更新模型位置
+            translate_attr = prim.GetAttribute("xformOp:translate")
+            if translate_attr:
+                translate_attr.Set(position)
+            else:
+                carb.log_error("Translate attribute not found.")
+
+        except Exception as e:
+            carb.log_error(f"Error updating object position: {e}")
+
+        print(position)
+
+
+
+
+#实现根据获得大data随机更新位置
+import threading
+import asyncio
+from aiohttp import web
+import omni.ext
+import carb
+import sys
+import omni
+from pxr import Gf, UsdGeom  
+import random
+import queue  
+
+if sys.platform.startswith('win'):
+    import locale
+    locale.setlocale(locale.LC_ALL, 'en_US.UTF-8')
+
+class ServerExtension(omni.ext.IExt):
+
+    def load_model(self, initial_position=(0, 0, 0)):
+        # 定义一个新的 Prim，用于加载模型
+        prim_path = "/World/wsuv"
+        model_file_path = "D:/Work/Omniverse/projects/models/pokemon1.usdz"
+        stage = omni.usd.get_context().get_stage()
+        prim = stage.DefinePrim(prim_path, "Xform")
+        # 添加对模型文件的引用
+        prim.GetReferences().AddReference(model_file_path)
+        
+        # 设置模型的初始位置
+        xformable = UsdGeom.Xformable(prim)
+        translate = Gf.Vec3d(initial_position[0], initial_position[1], initial_position[2])
+        xformable.AddTranslateOp().Set(translate)
+        
+        self.prim_path = prim_path
+        self.current_position = Gf.Vec3f(initial_position[0], initial_position[1], initial_position[2])
+        print(f"Model loaded at {prim_path} with initial position {initial_position}")
+    
+    def on_startup(self, ext_id):
+        self._ext_id = ext_id
+
+        self.position_lock = threading.Lock()
+        self.main_loop = None
+        # 初始化变量以存储 runner 和 site
+        self.runner = None
+        self.site = None
+
+        # 加载模型
+        self.load_model(initial_position=(0, 0, 0))
+
+        # 创建并启动服务器线程
+        self.server_thread = threading.Thread(target=self.start_server, daemon=True)
+        self.server_thread.start()
+
+        # 获取主线程的事件循环
+        self.main_loop = asyncio.get_event_loop()
+
+    def on_shutdown(self):
+        # 停止服务器并等待线程结束
+        self.stop_server()
+        self.server_thread.join()
+
+        # 删除加载的模型
+        if hasattr(self, 'prim_path'):
+            stage = omni.usd.get_context().get_stage()
+            prim = stage.GetPrimAtPath(self.prim_path)
+            if prim:
+                stage.RemovePrim(self.prim_path)
+                message = f"Model at {self.prim_path} has been removed."
+                carb.log_info(message)
+
+    def start_server(self):
+        # 为线程创建一个新的事件循环
+        self.loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self.loop)
+        try:
+            self.loop.run_until_complete(self.init_server())
+        except Exception as e:
+            carb.log_error(f"Server thread exception: {e}")
+        finally:
+            # 在关闭前清理服务器资源
+            if not self.loop.is_closed():
+                try:
+                    self.loop.run_until_complete(self.cleanup_server())
+                except Exception as e:
+                    carb.log_error(f"Error during cleanup: {e}")
+                self.loop.close()
+
+    async def init_server(self):
+        app = web.Application(client_max_size=1024**3)  # 设置最大请求大小为1GB
+        app.add_routes([web.post('/endpoint', self.handle_request)])
+
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        self.site = web.TCPSite(self.runner, '0.0.0.0', 40000)  # 使用端口40000
+        await self.site.start()
+
+        try:
+            while True:
+                carb.log_info("Server is running...")
+                await asyncio.sleep(3600)  # 保持服务器运行
+        except asyncio.CancelledError:
+            carb.log_info("Server event loop has been canceled")
+            pass
+
+    async def cleanup_server(self):
+        if self.runner:
+            try:
+                await self.runner.cleanup()
+                carb.log_info("Server has been cleaned up.")
+            except Exception as e:
+                carb.log_error(f"Error during runner cleanup: {e}")
+            finally:
+                self.runner = None
+                self.site = None
+
+    async def handle_request(self, request):
+        try:
+            data = await request.json()  # 假设这行代码成功将JSON负载转换为Python列表字典
+            carb.log_info(f"Data received: {data}")
+            
+            # for item in data:
+            #     class_name = item['class_name']
+            #     bbox = item['bbox']
+
+            #     print(f"Class Name: {class_name}, Bounding Box: {bbox}")
+            
+            if data:
+                
+                bbox = data[0].get('bbox', None)
+
+                x_center = (bbox[0] + bbox[2]) / 2
+                y_center = (bbox[1] + bbox[3]) / 2
+                z = 0
+                yolo_position = (x_center, y_center, z)
+                target_position = self.bbox_to_position(yolo_position)
+                print(target_position)
+                if target_position and isinstance(target_position, (list, tuple)) and len(target_position) == 3:
+                    x, y, z = target_position
+
+                    self.move_model_to_position(Gf.Vec3f(x, y, z))
+                else:
+                    carb.log_error("Invalid target position received.")
+                # 将新的位置信息添加到队列中
+                
+            # if data:
+            #     # 每次收到请求时，移动模型
+            #     self.move_model_forward(0.1)
+                
+            return web.Response(text="Data has been received and processed")
+        except Exception as e:
+            carb.log_error(f"Exception occurred while handling request: {e}")
+            return web.Response(status=400, text="Invalid request format")
+
+    def stop_server(self):
+        # 停止服务器的事件循环并清理资源
+        if hasattr(self, 'loop') and self.loop.is_running():
+            # 调度清理协程
+            asyncio.run_coroutine_threadsafe(self.cleanup_server(), self.loop)
+            # 停止事件循环
+            self.loop.call_soon_threadsafe(self.loop.stop())
+
+    def move_model_forward(self, distance):
+        # 使用锁确保线程安全
+        with self.position_lock:
+            # 更新当前位置
+            self.current_position += Gf.Vec3f(0, distance, 0)
+
+        # 将更新任务添加到主线程任务队列中
+        if self.main_loop:
+            asyncio.run_coroutine_threadsafe(self.update_object_position_in_scene(self.current_position), self.main_loop)
+
+    def move_model_to_position(self, target_position):
+        # 使用锁确保线程安全
+        with self.position_lock:
+            # 更新当前位置
+            self.current_position = target_position
+
+        # 将更新任务添加到主线程任务队列中
+        if self.main_loop:
+            asyncio.run_coroutine_threadsafe(self.update_object_position_in_scene(self.current_position), self.main_loop)
+
+    def bbox_to_position(self, yolo_position):
+        # 这里使用随机值代替实际的映射逻辑
+        mapped_x = random.uniform(0, 10)
+        mapped_y = random.uniform(0, 10)
+        mapped_z = 0
+
+        return (mapped_x, mapped_y, mapped_z)
+
+    async def update_object_position_in_scene(self, position):
+        try:
+            if not hasattr(self, 'prim_path') or not self.prim_path:
+                carb.log_error("prim_path is not set.")
+                return
+
+            prim_path = self.prim_path
+            stage = omni.usd.get_context().get_stage()
+            prim = stage.GetPrimAtPath(prim_path)
+
+            if not prim or not prim.IsA(UsdGeom.Xformable):
+                carb.log_error(f"The prim at {prim_path} is not xformable.")
+                return
+
+            # 更新模型位置
+            translate_attr = prim.GetAttribute("xformOp:translate")
+            if translate_attr:
+                translate_attr.Set(position)
+            else:
+                carb.log_error("Translate attribute not found.")
+
+        except Exception as e:
+            carb.log_error(f"Error updating object position: {e}")
+
+        print(position)
+
+
+
+
+import threading
+import asyncio
+from aiohttp import web
+import omni.ext
+import carb
+import sys
+import omni
+from pxr import Gf, UsdGeom  
+import random
+import queue  
+
+if sys.platform.startswith('win'):
+    import locale
+    locale.setlocale(locale.LC_ALL, 'en_US.UTF-8')
+
+class ServerExtension(omni.ext.IExt):
+
+    def load_model(self, initial_position=(0, 0, 0)):
+        # 定义一个新的 Prim，用于加载模型
+        prim_path = "/World/wsuv"
+        model_file_path = "D:/Work/Omniverse/projects/models/pokemon1.usdz"
+        stage = omni.usd.get_context().get_stage()
+        prim = stage.DefinePrim(prim_path, "Xform")
+        # 添加对模型文件的引用
+        prim.GetReferences().AddReference(model_file_path)
+        
+        # 设置模型的初始位置
+        xformable = UsdGeom.Xformable(prim)
+        translate = Gf.Vec3d(initial_position[0], initial_position[1], initial_position[2])
+        xformable.AddTranslateOp().Set(translate)
+        
+        self.prim_path = prim_path
+        self.current_position = Gf.Vec3f(initial_position[0], initial_position[1], initial_position[2])
+        print(f"Model loaded at {prim_path} with initial position {initial_position}")
+    
+    def on_startup(self, ext_id):
+        self._ext_id = ext_id
+
+        #图像分辨率设定
+        self.image_width = 1280
+        self.image_height = 720
+
+        self.position_lock = threading.Lock()
+        self.main_loop = None
+        # 初始化变量以存储 runner 和 site
+        self.runner = None
+        self.site = None
+
+        # 加载模型
+        self.load_model(initial_position=(0, 0, 0))
+
+        # 创建并启动服务器线程
+        self.server_thread = threading.Thread(target=self.start_server, daemon=True)
+        self.server_thread.start()
+
+        # 获取主线程的事件循环
+        self.main_loop = asyncio.get_event_loop()
+
+    def on_shutdown(self):
+        # 停止服务器并等待线程结束
+        self.stop_server()
+        self.server_thread.join()
+
+        # 删除加载的模型
+        if hasattr(self, 'prim_path'):
+            stage = omni.usd.get_context().get_stage()
+            prim = stage.GetPrimAtPath(self.prim_path)
+            if prim:
+                stage.RemovePrim(self.prim_path)
+                message = f"Model at {self.prim_path} has been removed."
+                carb.log_info(message)
+
+    def start_server(self):
+        # 为线程创建一个新的事件循环
+        self.loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self.loop)
+        try:
+            self.loop.run_until_complete(self.init_server())
+        except Exception as e:
+            carb.log_error(f"Server thread exception: {e}")
+        finally:
+            # 在关闭前清理服务器资源
+            if not self.loop.is_closed():
+                try:
+                    self.loop.run_until_complete(self.cleanup_server())
+                except Exception as e:
+                    carb.log_error(f"Error during cleanup: {e}")
+                self.loop.close()
+
+    async def init_server(self):
+        app = web.Application(client_max_size=1024**3)  # 设置最大请求大小为1GB
+        app.add_routes([web.post('/endpoint', self.handle_request)])
+
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        self.site = web.TCPSite(self.runner, '0.0.0.0', 40000)  # 使用端口40000
+        await self.site.start()
+
+        try:
+            while True:
+                carb.log_info("Server is running...")
+                await asyncio.sleep(3600)  # 保持服务器运行
+        except asyncio.CancelledError:
+            carb.log_info("Server event loop has been canceled")
+            pass
+
+    async def cleanup_server(self):
+        if self.runner:
+            try:
+                await self.runner.cleanup()
+                carb.log_info("Server has been cleaned up.")
+            except Exception as e:
+                carb.log_error(f"Error during runner cleanup: {e}")
+            finally:
+                self.runner = None
+                self.site = None
+
+    async def handle_request(self, request):
+        try:
+            data = await request.json()  # 假设这行代码成功将JSON负载转换为Python列表字典
+            carb.log_info(f"Data received: {data}")
+            
+            for item in data:
+                class_name = item['class_name']
+                bbox = item['bbox']
+
+                
+                if class_name.lower() == 'car':
+                    
+                    #bbox = data[0].get('bbox', None)
+
+                    x_center = (bbox[0] + bbox[2]) / 2
+                    y_center = (bbox[1] + bbox[3]) / 2
+                    z = 0
+                    yolo_position = (x_center, y_center, z)
+                    target_position = self.bbox_to_position(yolo_position)
+                    print(target_position)
+                    if target_position and isinstance(target_position, (list, tuple)) and len(target_position) == 3:
+                        x, y, z = target_position
+
+                        self.move_model_to_position(Gf.Vec3f(x, y, z))
+                    else:
+                        carb.log_error("Invalid target position received.")
+
+                
+            return web.Response(text="Data has been received and processed")
+        except Exception as e:
+            carb.log_error(f"Exception occurred while handling request: {e}")
+            return web.Response(status=400, text="Invalid request format")
+
+    def stop_server(self):
+        # 停止服务器的事件循环并清理资源
+        if hasattr(self, 'loop') and self.loop.is_running():
+            # 调度清理协程
+            asyncio.run_coroutine_threadsafe(self.cleanup_server(), self.loop)
+            # 停止事件循环
+            self.loop.call_soon_threadsafe(self.loop.stop())
+
+    def move_model_forward(self, distance):
+        # 使用锁确保线程安全
+        with self.position_lock:
+            # 更新当前位置
+            self.current_position += Gf.Vec3f(0, distance, 0)
+
+        # 将更新任务添加到主线程任务队列中
+        if self.main_loop:
+            asyncio.run_coroutine_threadsafe(self.update_object_position_in_scene(self.current_position), self.main_loop)
+
+    def move_model_to_position(self, target_position):
+        # 使用锁确保线程安全
+        with self.position_lock:
+            # 更新当前位置
+            self.current_position = target_position
+
+        # 将更新任务添加到主线程任务队列中
+        if self.main_loop:
+            asyncio.run_coroutine_threadsafe(self.update_object_position_in_scene(self.current_position), self.main_loop)
+
+    # def bbox_to_position(self, yolo_position):
+    #     # 这里使用随机值代替实际的映射逻辑
+    #     mapped_x = random.uniform(0, 10)
+    #     mapped_y = random.uniform(0, 10)
+    #     mapped_z = 0
+
+    #     return (mapped_x, mapped_y, mapped_z)
+    
+    def bbox_to_position(self, yolo_position):
+        # 映射 2D 图像坐标到 3D 场景
+        x, y, z = yolo_position
+        mapped_x = (x - self.image_width / 2) / 50  # 将图像中心作为参考点并进行缩放
+        mapped_y = (y - self.image_height / 2) / 50  # 将 y 坐标中心化并缩放
+        mapped_z = z + 10  # 假设物体在 z 方向距离相机 10 个单位
+        return (mapped_x, mapped_y, mapped_z)
+
+
+    async def update_object_position_in_scene(self, position):
+        try:
+            if not hasattr(self, 'prim_path') or not self.prim_path:
+                carb.log_error("prim_path is not set.")
+                return
+
+            prim_path = self.prim_path
+            stage = omni.usd.get_context().get_stage()
+            prim = stage.GetPrimAtPath(prim_path)
+
+            if not prim or not prim.IsA(UsdGeom.Xformable):
+                carb.log_error(f"The prim at {prim_path} is not xformable.")
+                return
+
+            # 更新模型位置
+            translate_attr = prim.GetAttribute("xformOp:translate")
+            if translate_attr:
+                translate_attr.Set(position)
+            else:
+                carb.log_error("Translate attribute not found.")
+
+        except Exception as e:
+            carb.log_error(f"Error updating object position: {e}")
+
+        print(position)
+
+
+

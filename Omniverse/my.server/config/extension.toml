@@ -1,0 +1,31 @@
+[package]
+
+version = "1.0.0"
+
+authors = ["du"]
+
+title = "my server"
+description="A simple server receiver."
+
+
+# One of categories for UI.
+category = "Example"
+
+# Keywords for the extension
+keywords = ["kit", "example"]
+
+icon = "data/icon.png"
+
+# Use omni.ui to build simple UI
+[dependencies]
+"omni.kit.uiapp" = {}
+
+# Main python module this extension provides, it will be publicly available as "import company.hello.world".
+[[python.module]]
+name = "my.server"
+
+[[test]]
+# Extra dependencies only to be used during test run
+dependencies = [
+    "omni.kit.ui_test" # UI testing extension
+]

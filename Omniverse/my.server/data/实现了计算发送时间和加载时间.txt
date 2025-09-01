@@ -1,0 +1,677 @@
+
+
+# import asyncio
+# from aiohttp import web
+# import omni.ext
+# import carb
+# import sys
+# import omni
+# from pxr import Usd, Gf, UsdGeom, UsdPhysics  
+# import random
+# from collections import defaultdict
+# import time
+
+# if sys.platform.startswith('win'):
+#     import locale
+#     locale.setlocale(locale.LC_ALL, 'en_US.UTF-8')
+
+# class ServerExtension(omni.ext.IExt):
+
+#     MODEL_PATHS = {
+#         "car": "D:/Work/Omniverse/projects/models/white_suv.usdz",
+#         "motorcycle": "D:/Work/Omniverse/projects/models/black_motorcycle.usdz"
+#     }
+
+#     ENV_PATHS = {
+#         "road": "D:/Work/Omniverse/projects/models/road.usdz"
+#     }
+
+#     def __init__(self):
+#         super().__init__()  # Call the base class constructor
+#         self.model_last_seen = {}
+#         self.model_removal_tasks = {}
+#         self.main_loop = None
+#         self.port = 40003
+
+#         self.road_scale_factor = 0.05
+#         self.model_scale_factor = 5
+
+#         self.drone_initial_position = (-2.0, 0.0, 10.0)  
+#         self.drone_speed = (0.5, 0.0, 0.0)  
+#         self.start_time = time.time()
+
+#         self.load_times = []
+#         self.move_times = []
+
+
+#     def apply_collision_to_meshes(self, prim):
+#         if prim.GetTypeName() == 'Mesh':
+#             UsdPhysics.CollisionAPI.Apply(prim)
+#         for child in prim.GetChildren():
+#             self.apply_collision_to_meshes(child)
+
+    
+#     def load_environments(self):
+#         stage = omni.usd.get_context().get_stage()
+#         env_path = self.ENV_PATHS["road"]
+#         prim_path = "/World/Road"
+        
+#         rotation = (90, 0, 0)
+
+#         prim = stage.DefinePrim(prim_path, "Xform")
+#         prim.GetReferences().AddReference(env_path)
+
+#         xformable = UsdGeom.Xformable(prim)
+#         xformable.AddScaleOp().Set(Gf.Vec3f(self.road_scale_factor, self.road_scale_factor, self.road_scale_factor))
+#         xformable.AddRotateXYZOp().Set(Gf.Vec3f(rotation[0], rotation[1], rotation[2]))
+
+#         async def setup_physics():
+#             try:
+#                 await omni.kit.app.get_app().next_update_async()
+#                 self.apply_collision_to_meshes(prim)
+
+#                 xformable.AddTranslateOp().Set(Gf.Vec3f(0, 0, 0))
+                
+#                 self.road_top_z = 0
+
+#                 print(f"Model loaded at {prim_path} with scale factor {self.road_scale_factor}, rotation {rotation}, and collision enabled.")
+#             except Exception as e:
+#                 print(f"An error occurred during physics setup: {str(e)}")
+
+#         asyncio.ensure_future(setup_physics())
+
+
+#     async def load_model(self, class_name, initial_position=(0, 0, 0), instance_id=None):
+#         async with self.async_position_lock:  # Using async lock context manager
+#             try:
+#                 if instance_id is None:
+#                     instance_id = random.randint(1000, 9999)
+#                 prim_path = f"/World/{class_name}_{instance_id}"
+                
+#                 model_file_path = self.MODEL_PATHS.get(class_name.lower())
+                
+#                 if not model_file_path:
+#                     carb.log_error(f"Model for class {class_name} not found.")
+#                     return
+
+#                 stage = omni.usd.get_context().get_stage()
+#                 if stage is None:
+#                     carb.log_error("Stage could not be retrieved. Make sure the stage is loaded properly.")
+#                     return
+
+#                 prim = stage.GetPrimAtPath(prim_path)
+#                 if not prim.IsValid():
+#                     await asyncio.sleep(0.2)
+#                     prim = stage.DefinePrim(prim_path, "Xform")
+#                     prim.GetReferences().AddReference(model_file_path)
+                
+#                 xformable = UsdGeom.Xformable(prim)
+#                 xformable.AddScaleOp().Set(Gf.Vec3f(self.model_scale_factor, self.model_scale_factor, self.model_scale_factor))
+
+
+#                 translate = Gf.Vec3d(initial_position[0], initial_position[1], 0)
+#                 xformable.AddTranslateOp().Set(translate)
+
+#                 self.model_states[f"{class_name}_{instance_id}"] = 'ready'
+#                 self.model_last_seen[f"{class_name}_{instance_id}"] = time.time()
+#                 print(f"Model {class_name} loaded at {prim_path} with initial position {initial_position}")
+#             except Exception as e:
+#                 carb.log_error(f"Error loading model {class_name}: {str(e)}")
+
+#     def on_startup(self, ext_id):
+#         self._ext_id = ext_id
+#         self.image_width = 1280
+#         self.image_height = 720
+#         self.model_states = {}
+#         self.async_position_lock = asyncio.Lock()
+#         self.main_loop = asyncio.get_event_loop()
+#         self.update_queues = defaultdict(asyncio.Queue)
+#         self.main_loop.create_task(self.init_server())
+#         self.load_environments()
+
+ 
+#     def on_shutdown(self):
+        
+#         loop = asyncio.get_event_loop()
+#         loop.run_until_complete(self.cleanup_server())
+
+#         # 删除加载的road模型
+#         road_prim_path = "/World/Road"
+#         stage = omni.usd.get_context().get_stage()
+#         road_prim = stage.GetPrimAtPath(road_prim_path)
+#         if road_prim:
+#             stage.RemovePrim(road_prim_path)
+#             carb.log_info(f"Environment model at {road_prim_path} has been removed.")
+
+
+#         for class_name in self.model_states.keys():
+#             prim_path = f"/World/{class_name}"
+#             stage = omni.usd.get_context().get_stage()
+#             prim = stage.GetPrimAtPath(prim_path)
+#             if prim:
+#                 stage.RemovePrim(prim_path)
+#                 message = f"Model at {prim_path} has been removed."
+#                 carb.log_info(message)
+
+#         avg_load_time = sum(self.load_times) / len(self.load_times) if self.load_times else 0
+#         avg_move_time = sum(self.move_times) / len(self.move_times) if self.move_times else 0
+#         print(f"Average load time: {avg_load_time:.2f} seconds")
+#         print(f"Average move time: {avg_move_time:.2f} seconds")
+
+#     async def init_server(self):
+#         app = web.Application(client_max_size=1024**3)
+#         app.add_routes([web.post('/endpoint', self.handle_request)])
+
+#         self.runner = web.AppRunner(app)
+#         await self.runner.setup()
+#         self.site = web.TCPSite(self.runner, '0.0.0.0', self.port)
+#         await self.site.start()
+
+
+#     async def cleanup_server(self):
+        
+#         if hasattr(self, 'runner') and self.runner:
+#             try:
+                
+#                 await self.site.stop()
+#                 await self.runner.cleanup()
+#                 carb.log_info("Server has been cleaned up.")
+#             except Exception as e:
+#                 carb.log_error(f"Error during runner cleanup: {e}")
+#             finally:
+#                 self.runner = None
+#                 self.site = None
+
+
+#     async def handle_request(self, request):
+#         try:
+#             data = await request.json()
+#             carb.log_info(f"Data received: {data}")
+             
+
+#             instance_counter = defaultdict(int)
+#             current_time = time.time()
+
+#             send_time = item['timestamp']-current_time
+
+#             for item in data:
+#                 class_name = item['class_name']
+#                 bbox = item['bbox']
+#                 x_center = (bbox[0] + bbox[2]) / 2
+#                 y_center = (bbox[1] + bbox[3]) / 2
+#                 z = 0
+#                 yolo_position = (x_center, y_center, z)
+#                 target_position = self.bbox_to_position(yolo_position)
+
+#                 instance_counter[class_name] += 1
+#                 instance_id = instance_counter[class_name]
+#                 unique_class_name = f"{class_name}_{instance_id}"
+
+#                 if target_position and isinstance(target_position, (list, tuple)) and len(target_position) == 3:
+#                     if unique_class_name not in self.model_states:
+#                         self.model_states[unique_class_name] = 'loading'
+#                         try:
+#                             await self.load_model(class_name, initial_position=target_position, instance_id=instance_id)
+#                             await self.process_queued_updates(unique_class_name)
+#                             load_duration = time.time() - current_time
+#                         except Exception as e:
+#                             carb.log_error(f"Error loading model for {unique_class_name}: {str(e)}")
+#                             self.model_states.pop(unique_class_name, None)
+#                     elif self.model_states[unique_class_name] == 'loading':
+#                         await self.update_queues[unique_class_name].put(target_position)
+#                     elif self.model_states[unique_class_name] == 'ready':
+#                         await self.update_object_position_in_scene({
+#                             'class_name': unique_class_name,
+#                             'coords': target_position
+#                         })
+#                         move_duration = time.time() - start_move_time
+#                         self.move_times.append(move_duration)
+#                     self.model_last_seen[unique_class_name] = current_time
+#                 else:
+#                     carb.log_error("Invalid target position received.")
+
+#             # Schedule removal for models not updated in 3 seconds
+#             for model_name, last_seen in self.model_last_seen.items():
+#                 if current_time - last_seen > 1 and model_name in self.model_states:
+#                     if model_name not in self.model_removal_tasks:
+#                         self.model_removal_tasks[model_name] = asyncio.create_task(self.remove_model(model_name))
+
+#             return web.Response(text="Data has been received and processed")
+#         except Exception as e:
+#             carb.log_error(f"Exception occurred while handling request: {e}")
+#             return web.Response(status=400, text="Invalid request format")
+
+#     async def remove_model(self, model_name):
+#         try:
+#             async with self.async_position_lock:
+#                 stage = omni.usd.get_context().get_stage()
+#                 prim_path = f"/World/{model_name}"
+#                 prim = stage.GetPrimAtPath(prim_path)
+#                 if prim and model_name in self.model_states:
+#                     stage.RemovePrim(prim_path)
+#                     del self.model_states[model_name]
+#                     del self.model_last_seen[model_name]
+#                     carb.log_info(f"Model {model_name} has been removed due to inactivity.")
+#         except Exception as e:
+#             carb.log_error(f"Error removing model {model_name}: {e}")
+#         finally:
+#             if model_name in self.model_removal_tasks:
+#                 del self.model_removal_tasks[model_name]
+
+#     async def process_queued_updates(self, class_name):
+#         while not self.update_queues[class_name].empty():
+#             position = await self.update_queues[class_name].get()
+#             await self.update_object_position_in_scene({
+#                 'class_name': class_name,
+#                 'coords': position
+#             })
+#         del self.update_queues[class_name]
+
+
+#     def get_drone_current_position(self):
+        
+#         elapsed_time = time.time() - self.start_time
+#         current_x = self.drone_initial_position[0] + self.drone_speed[0] * elapsed_time
+#         current_y = self.drone_initial_position[1] + self.drone_speed[1] * elapsed_time
+#         current_z = self.drone_initial_position[2] + self.drone_speed[2] * elapsed_time
+#         return (current_x, current_y, current_z)
+
+#     def bbox_to_position(self, yolo_position):
+
+#         x, y, z = yolo_position
+
+#         drone_current_position = self.get_drone_current_position()
+#         drone_x, drone_y, drone_z = drone_current_position
+
+#         # Compute the height difference between the drone and the object
+#         height_diff = abs(drone_z - z)
+
+#         # Define a scaling constant based on camera properties (needs to be calibrated)
+#         scaling_constant = 0.002  # e.g., pixels per meter per unit height difference
+
+#         # The scaling factor increases with the height difference
+#         scaling_factor = height_diff * scaling_constant
+
+#         # Map image coordinates to world coordinates
+#         mapped_x = (x - self.image_width / 2) * scaling_factor + drone_x
+#         mapped_y = (y - self.image_height / 2) * scaling_factor + drone_y
+
+#         ground_level = 0.2
+#         mapped_z = ground_level
+
+#         return (mapped_x, mapped_y, mapped_z)
+
+
+
+#     async def update_object_position_in_scene(self, position):
+#         try:
+#             prim_path = f"/World/{position['class_name']}"
+#             stage = omni.usd.get_context().get_stage()
+#             if stage is None:
+#                 carb.log_error("Stage could not be retrieved. Make sure the stage is loaded properly.")
+#                 return
+
+#             prim = stage.GetPrimAtPath(prim_path)
+
+#             if not prim or not prim.IsA(UsdGeom.Xformable):
+#                 carb.log_error(f"The prim at {prim_path} is not xformable.")
+#                 return
+
+#             translate_attr = prim.GetAttribute("xformOp:translate")
+#             if translate_attr:
+#                 translate_attr.Set(position['coords'])
+#             else:
+#                 carb.log_error("Translate attribute not found.")
+
+#         except Exception as e:
+#             carb.log_error(f"Error updating object position: {e}")
+
+#     async def update_position(self, class_name, new_position):
+#         position_data = {
+#             'class_name': class_name,
+#             'coords': new_position
+#         }
+#         await self.update_object_position_in_scene(position_data)
+
+import asyncio
+from aiohttp import web
+import omni.ext
+import carb
+import sys
+import omni
+from pxr import Usd, Gf, UsdGeom, UsdPhysics  
+import random
+from collections import defaultdict
+import time
+from datetime import datetime, timezone
+
+
+
+
+if sys.platform.startswith('win'):
+    import locale
+    locale.setlocale(locale.LC_ALL, 'en_US.UTF-8')
+
+class ServerExtension(omni.ext.IExt):
+
+    MODEL_PATHS = {
+        "car": "D:/Work/Omniverse/projects/models/white_suv.usdz",
+        "motorcycle": "D:/Work/Omniverse/projects/models/black_motorcycle.usdz"
+    }
+
+    ENV_PATHS = {
+        "road": "D:/Work/Omniverse/projects/models/road.usdz"
+    }
+
+    def __init__(self):
+        super().__init__()  # Call the base class constructor
+        self.model_last_seen = {}
+        self.model_removal_tasks = {}
+        self.main_loop = None
+        self.port = 40003
+
+        self.road_scale_factor = 0.05
+        self.model_scale_factor = 5
+
+        self.drone_initial_position = (-2.0, 0.0, 10.0)  
+        self.drone_speed = (0.5, 0.0, 0.0)  
+        self.start_time = time.time()
+
+        # Tracking loading and moving times
+        self.load_times = []
+        self.move_times = []
+        self.communication_times = []
+
+    def apply_collision_to_meshes(self, prim):
+        if prim.GetTypeName() == 'Mesh':
+            UsdPhysics.CollisionAPI.Apply(prim)
+        for child in prim.GetChildren():
+            self.apply_collision_to_meshes(child)
+
+    def load_environments(self):
+        stage = omni.usd.get_context().get_stage()
+        env_path = self.ENV_PATHS["road"]
+        prim_path = "/World/Road"
+        
+        rotation = (90, 0, 0)
+
+        prim = stage.DefinePrim(prim_path, "Xform")
+        prim.GetReferences().AddReference(env_path)
+
+        xformable = UsdGeom.Xformable(prim)
+        xformable.AddScaleOp().Set(Gf.Vec3f(self.road_scale_factor, self.road_scale_factor, self.road_scale_factor))
+        xformable.AddRotateXYZOp().Set(Gf.Vec3f(rotation[0], rotation[1], rotation[2]))
+
+        async def setup_physics():
+            try:
+                await omni.kit.app.get_app().next_update_async()
+                self.apply_collision_to_meshes(prim)
+
+                xformable.AddTranslateOp().Set(Gf.Vec3f(0, 0, 0))
+                
+                self.road_top_z = 0
+
+                print(f"Model loaded at {prim_path} with scale factor {self.road_scale_factor}, rotation {rotation}, and collision enabled.")
+            except Exception as e:
+                print(f"An error occurred during physics setup: {str(e)}")
+
+        asyncio.ensure_future(setup_physics())
+
+    async def load_model(self, class_name, initial_position=(0, 0, 0), instance_id=None, communication_time=0):
+        async with self.async_position_lock:  # Using async lock context manager
+            try:
+                start_time = time.time()
+
+                if instance_id is None:
+                    instance_id = random.randint(1000, 9999)
+                prim_path = f"/World/{class_name}_{instance_id}"
+                
+                model_file_path = self.MODEL_PATHS.get(class_name.lower())
+                
+                if not model_file_path:
+                    carb.log_error(f"Model for class {class_name} not found.")
+                    return
+
+                stage = omni.usd.get_context().get_stage()
+                if stage is None:
+                    carb.log_error("Stage could not be retrieved. Make sure the stage is loaded properly.")
+                    return
+
+                prim = stage.GetPrimAtPath(prim_path)
+                if not prim.IsValid():
+                    await asyncio.sleep(0.2)
+                    prim = stage.DefinePrim(prim_path, "Xform")
+                    prim.GetReferences().AddReference(model_file_path)
+                
+                xformable = UsdGeom.Xformable(prim)
+                xformable.AddScaleOp().Set(Gf.Vec3f(self.model_scale_factor, self.model_scale_factor, self.model_scale_factor))
+
+                translate = Gf.Vec3d(initial_position[0], initial_position[1], 0)
+                xformable.AddTranslateOp().Set(translate)
+
+                self.model_states[f"{class_name}_{instance_id}"] = 'ready'
+                self.model_last_seen[f"{class_name}_{instance_id}"] = time.time()
+                load_duration = time.time() - start_time + communication_time
+                self.load_times.append(load_duration)
+
+                print(f"Model {class_name} loaded at {prim_path} with initial position {initial_position} in {load_duration:.5f} seconds (including communication time)")
+            except Exception as e:
+                carb.log_error(f"Error loading model {class_name}: {str(e)}")
+
+    def on_startup(self, ext_id):
+        self._ext_id = ext_id
+        self.image_width = 1280
+        self.image_height = 720
+        self.model_states = {}
+        self.async_position_lock = asyncio.Lock()
+        self.main_loop = asyncio.get_event_loop()
+        self.update_queues = defaultdict(asyncio.Queue)
+        self.main_loop.create_task(self.init_server())
+        self.load_environments()
+
+    def on_shutdown(self):
+        
+        loop = asyncio.get_event_loop()
+        loop.run_until_complete(self.cleanup_server())
+
+        # 删除加载的road模型
+        road_prim_path = "/World/Road"
+        stage = omni.usd.get_context().get_stage()
+        road_prim = stage.GetPrimAtPath(road_prim_path)
+        if road_prim:
+            stage.RemovePrim(road_prim_path)
+            carb.log_info(f"Environment model at {road_prim_path} has been removed.")
+
+        for class_name in self.model_states.keys():
+            prim_path = f"/World/{class_name}"
+            stage = omni.usd.get_context().get_stage()
+            prim = stage.GetPrimAtPath(prim_path)
+            if prim:
+                stage.RemovePrim(prim_path)
+                message = f"Model at {prim_path} has been removed."
+                carb.log_info(message)
+
+        # Calculate and log average load and move times
+        avg_load_time = sum(self.load_times) / len(self.load_times) if self.load_times else 0
+        avg_move_time = sum(self.move_times) / len(self.move_times) if self.move_times else 0
+        avg_communication_time = sum(self.communication_times) / len(self.communication_times) if self.communication_times else 0
+        print(f"Average load time: {avg_load_time:.5f} seconds (including communication time)")
+        print(f"Average move time: {avg_move_time:.5f} seconds (including communication time)")
+        print(f"Average communication time: {avg_communication_time:.5f} seconds")
+
+
+    async def init_server(self):
+        app = web.Application(client_max_size=1024**3)
+        app.add_routes([web.post('/endpoint', self.handle_request)])
+
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        self.site = web.TCPSite(self.runner, '0.0.0.0', self.port)
+        await self.site.start()
+
+
+    async def cleanup_server(self):
+        
+        if hasattr(self, 'runner') and self.runner:
+            try:
+                
+                await self.site.stop()
+                await self.runner.cleanup()
+                carb.log_info("Server has been cleaned up.")
+            except Exception as e:
+                carb.log_error(f"Error during runner cleanup: {e}")
+            finally:
+                self.runner = None
+                self.site = None
+
+
+
+    async def handle_request(self, request):
+        try:
+            data = await request.json()
+            carb.log_info(f"Data received: {data}")
+            
+            instance_counter = defaultdict(int)
+            current_time = time.time()
+            real_current_time = datetime.now(timezone.utc).timestamp()
+
+            for item in data:
+                class_name = item['class_name']
+                bbox = item['bbox']
+                send_time = datetime.fromisoformat(item['timestamp']).timestamp()
+                communication_time = real_current_time - send_time
+                self.communication_times.append(communication_time)
+
+                x_center = (bbox[0] + bbox[2]) / 2
+                y_center = (bbox[1] + bbox[3]) / 2
+                z = 0
+                yolo_position = (x_center, y_center, z)
+                target_position = self.bbox_to_position(yolo_position)
+
+                instance_counter[class_name] += 1
+                instance_id = instance_counter[class_name]
+                unique_class_name = f"{class_name}_{instance_id}"
+
+                if target_position and isinstance(target_position, (list, tuple)) and len(target_position) == 3:
+                    if unique_class_name not in self.model_states:
+                        self.model_states[unique_class_name] = 'loading'
+                        try:
+                            await self.load_model(class_name, initial_position=target_position, instance_id=instance_id, communication_time=communication_time)
+                            await self.process_queued_updates(unique_class_name)
+                        except Exception as e:
+                            carb.log_error(f"Error loading model for {unique_class_name}: {str(e)}")
+                            self.model_states.pop(unique_class_name, None)
+                    elif self.model_states[unique_class_name] == 'loading':
+                        await self.update_queues[unique_class_name].put(target_position)
+                    elif self.model_states[unique_class_name] == 'ready':
+                        start_move_time = time.time()
+                        await self.update_object_position_in_scene({
+                            'class_name': unique_class_name,
+                            'coords': target_position
+                        })
+                        move_duration = time.time() - start_move_time + communication_time
+                        self.move_times.append(move_duration)
+                        print(f"Model {unique_class_name} moved in {move_duration:.5f} seconds (including communication time)")
+                    self.model_last_seen[unique_class_name] = current_time
+                else:
+                    carb.log_error("Invalid target position received.")
+
+            # Schedule removal for models not updated in 3 seconds
+            for model_name, last_seen in self.model_last_seen.items():
+                if current_time - last_seen > 1 and model_name in self.model_states:
+                    if model_name not in self.model_removal_tasks:
+                        self.model_removal_tasks[model_name] = asyncio.create_task(self.remove_model(model_name))
+
+            return web.Response(text="Data has been received and processed")
+        except Exception as e:
+            carb.log_error(f"Exception occurred while handling request: {e}")
+            return web.Response(status=400, text="Invalid request format")
+
+    async def remove_model(self, model_name):
+        try:
+            async with self.async_position_lock:
+                stage = omni.usd.get_context().get_stage()
+                prim_path = f"/World/{model_name}"
+                prim = stage.GetPrimAtPath(prim_path)
+                if prim and model_name in self.model_states:
+                    stage.RemovePrim(prim_path)
+                    del self.model_states[model_name]
+                    del self.model_last_seen[model_name]
+                    carb.log_info(f"Model {model_name} has been removed due to inactivity.")
+        except Exception as e:
+            carb.log_error(f"Error removing model {model_name}: {e}")
+        finally:
+            if model_name in self.model_removal_tasks:
+                del self.model_removal_tasks[model_name]
+
+    async def process_queued_updates(self, class_name):
+        while not self.update_queues[class_name].empty():
+            position = await self.update_queues[class_name].get()
+            await self.update_object_position_in_scene({
+                'class_name': class_name,
+                'coords': position
+            })
+        del self.update_queues[class_name]
+
+    def get_drone_current_position(self):
+        
+        elapsed_time = time.time() - self.start_time
+        current_x = self.drone_initial_position[0] + self.drone_speed[0] * elapsed_time
+        current_y = self.drone_initial_position[1] + self.drone_speed[1] * elapsed_time
+        current_z = self.drone_initial_position[2] + self.drone_speed[2] * elapsed_time
+        return (current_x, current_y, current_z)
+
+    def bbox_to_position(self, yolo_position):
+
+        x, y, z = yolo_position
+
+        drone_current_position = self.get_drone_current_position()
+        drone_x, drone_y, drone_z = drone_current_position
+
+        # Compute the height difference between the drone and the object
+        height_diff = abs(drone_z - z)
+
+        # Define a scaling constant based on camera properties (needs to be calibrated)
+        scaling_constant = 0.002  # e.g., pixels per meter per unit height difference
+
+        # The scaling factor increases with the height difference
+        scaling_factor = height_diff * scaling_constant
+
+        # Map image coordinates to world coordinates
+        mapped_x = (x - self.image_width / 2) * scaling_factor + drone_x
+        mapped_y = (y - self.image_height / 2) * scaling_factor + drone_y
+
+        ground_level = 0.2
+        mapped_z = ground_level
+
+        return (mapped_x, mapped_y, mapped_z)
+
+    async def update_object_position_in_scene(self, position):
+        try:
+            prim_path = f"/World/{position['class_name']}"
+            stage = omni.usd.get_context().get_stage()
+            if stage is None:
+                carb.log_error("Stage could not be retrieved. Make sure the stage is loaded properly.")
+                return
+
+            prim = stage.GetPrimAtPath(prim_path)
+
+            if not prim or not prim.IsA(UsdGeom.Xformable):
+                carb.log_error(f"The prim at {prim_path} is not xformable.")
+                return
+
+            translate_attr = prim.GetAttribute("xformOp:translate")
+            if translate_attr:
+                translate_attr.Set(position['coords'])
+            else:
+                carb.log_error("Translate attribute not found.")
+
+        except Exception as e:
+            carb.log_error(f"Error updating object position: {e}")
+
+    async def update_position(self, class_name, new_position):
+        position_data = {
+            'class_name': class_name,
+            'coords': new_position
+        }
+        await self.update_object_position_in_scene(position_data)
